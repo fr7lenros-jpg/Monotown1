@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Monotown</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #080810; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; min-height: 100vh; padding: 20px; }
+    canvas { display: block; image-rendering: pixelated; cursor: default; border-radius: 8px; border: 1px solid #223355; max-width: 100%; }
+    h1 { color: #4488cc; font-family: monospace; font-size: 12px; margin-bottom: 10px; letter-spacing: 0.1em; }
+  </style>
+</head>
+<body>
+<h1>MONOTOWN — PIXEL CITY BUILDER</h1>
+<canvas id="c"></canvas>
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const W = 680, H = 520;
+canvas.width = W; canvas.height = H;
+
+const WEEK_MS = 500, WEEKS_PER_YEAR = 52;
+const CITY_TOP = 60, CITY_H = 260, SHOP_TOP = 320;
+
+const PAL = {
+  bg: '#0d0d1a', sky1: '#0d0d1a', sky2: '#1a2a4a',
+  ground: '#2d4a1e', road: '#3a3a3a', sidewalk: '#666',
+  hudBg: '#111122', hudBorder: '#334466', hudText: '#aaccff',
+  hudVal: '#ffffff', accent: '#1D9E75', accentDim: '#0f5c40',
+  shopBg: '#0a0a18', shopCard: '#111133', shopBorder: '#223355',
+  shopTitle: '#7799cc', btnBg: '#1a1a3a', btnBorder: '#334466',
+  btnCan: '#0f3d2a', btnCanBorder: '#1D9E75', btnCanText: '#4dffaa',
+  btnText: '#667799', btnDisText: '#334455',
+  logBg: '#080812', logText: '#4466aa', logAccent: '#66aaff',
+  winLit: '#ffe066', winDark: '#1a2a3a', winBlue: '#00d4ff',
+};
+
+const state = {
+  money: 50000, pop: 10, week: 1, year: 1,
+  buildings: {
+    h1:{name:'Wohnhaus',baseCost:50000,count:0,popGain:3,type:'housing'},
+    h2:{name:'Mehrfamilienhaus',baseCost:150000,count:0,popGain:12,type:'housing'},
+    h3:{name:'Wohnblock',baseCost:500000,count:0,popGain:50,type:'housing'},
+    b1:{name:'Kl. Baufirma',baseCost:200000,count:0,popPerWeek:0.25,type:'business'},
+    b2:{name:'Mittelst. Baufirma',baseCost:750000,count:0,popPerWeek:2,type:'business'},
+    b3:{name:'Vermietkonzern',baseCost:2500000,count:0,popPerWeek:10,type:'business'},
+    i1:{name:'Straßenausbau',baseCost:100000,count:0,incomeBonus:10,type:'infra'},
+    i2:{name:'Geschäft',baseCost:400000,count:0,incomeBonus:50,type:'infra'},
+    i3:{name:'Bürogebäude',baseCost:1500000,count:0,incomeBonus:300,type:'infra'},
+  },
+  log: ['MONOTOWN GEGRÜNDET. WOCHE 1, JAHR 1.'],
+  placed: [],
+  weekProgress: 0,
+  buttons: [],
+};
+
+function getCost(id){ const b=state.buildings[id]; return Math.round(b.baseCost*Math.pow(1.15,b.count)); }
+function getPerPerson(){ return 100+Object.values(state.buildings).filter(b=>b.type==='infra').reduce((s,b)=>s+b.count*(b.incomeBonus||0),0); }
+function getPassivePop(){ return Object.values(state.buildings).filter(b=>b.type==='business').reduce((s,b)=>s+b.count*(b.popPerWeek||0),0); }
+function totalBuildings(){ return Object.values(state.buildings).reduce((s,b)=>s+b.count,0); }
+
+function fmtShort(n){
+  if(n>=1000000) return (n/1000000).toFixed(1)+'M';
+  if(n>=1000) return Math.round(n/1000)+'k';
+  return Math.round(n)+'';
+}
+function fmtFull(n){
+  if(n>=1000000) return (n/1000000).toFixed(2).replace('.',',')+'Mio €';
+  return Math.round(n).toLocaleString('de-DE')+' €';
+}
+
+function addLog(msg){ state.log.unshift(msg); if(state.log.length>6) state.log.pop(); }
+
+function buy(id){
+  const b=state.buildings[id], cost=getCost(id);
+  if(state.money<cost) return;
+  state.money-=cost; b.count++;
+  if(b.type==='housing'){ state.pop+=b.popGain; addLog(`> ${b.name}: +${b.popGain} EW`); }
+  else if(b.type==='business'){ addLog(`> ${b.name}: +${b.popPerWeek}/Wo`); }
+  else { addLog(`> ${b.name}: +${b.incomeBonus}€/Kopf`); }
+  syncPlaced();
+}
+
+function syncPlaced(){
+  Object.entries(state.buildings).forEach(([id,b])=>{
+    const already=state.placed.filter(p=>p.type===id).length;
+    for(let i=already;i<b.count;i++){
+      let tries=0, x;
+      do { x=20+Math.floor(Math.random()*(W-120)); tries++; }
+      while(tries<40 && state.placed.some(p=>Math.abs(p.x-x)<45));
+      state.placed.push({type:id, x, seed:Math.random()});
+    }
+  });
+}
+
+function px(x,y,w,h,col){ ctx.fillStyle=col; ctx.fillRect(~~x,~~y,~~w,~~h); }
+function pxText(txt,x,y,col,size=8,align='left'){
+  ctx.fillStyle=col; ctx.font=`${size}px monospace`; ctx.textAlign=align;
+  ctx.fillText(txt,~~x,~~y); ctx.textAlign='left';
+}
+function pxRect(x,y,w,h,fill,border){
+  px(x,y,w,h,fill);
+  ctx.strokeStyle=border; ctx.lineWidth=1;
+  ctx.strokeRect(~~x+0.5,~~y+0.5,~~w-1,~~h-1);
+}
+function pxLine(x1,y1,x2,y2,col){
+  ctx.strokeStyle=col; ctx.lineWidth=1;
+  ctx.beginPath(); ctx.moveTo(~~x1+0.5,~~y1+0.5); ctx.lineTo(~~x2+0.5,~~y2+0.5); ctx.stroke();
+}
+
+function drawSky(){
+  const g=ctx.createLinearGradient(0,CITY_TOP,0,CITY_TOP+CITY_H*0.7);
+  g.addColorStop(0,'#0d0d1a'); g.addColorStop(1,'#1a2a4a');
+  ctx.fillStyle=g; ctx.fillRect(0,CITY_TOP,W,CITY_H);
+  [[50,70],[120,90],[200,75],[310,68],[420,80],[530,72],[620,85],[80,100],[270,95],[480,88],[155,78],[390,66]]
+    .forEach(([sx,sy])=>px(sx,sy,1,1,'#ffffff'));
+}
+
+function drawGround(){
+  const gy=CITY_TOP+CITY_H-60;
+  px(0,gy,W,60,PAL.ground);
+  px(0,gy,W,8,PAL.road);
+  px(0,gy-1,W,1,PAL.sidewalk);
+  px(0,gy+8,W,1,PAL.sidewalk);
+  for(let x=0;x<W;x+=40) px(x,gy+3,20,2,'#cccc00');
+  return gy;
+}
+
+function drawTree(x,gy){
+  px(x+3,gy-12,4,12,'#5c3a1e');
+  px(x,gy-20,10,8,'#2d6a2d');
+  px(x+1,gy-26,8,7,'#3a8a3a');
+  px(x+3,gy-31,4,6,'#4aaa4a');
+}
+
+function drawSmallHouse(x,gy,seed){
+  const r=seed>0.5?'#c0392b':'#8b4513';
+  px(x,gy-16,26,16,r);
+  px(x+2,gy-14,6,8,'#8B2222');
+  px(x+10,gy-12,4,4,seed>0.3?PAL.winLit:PAL.winDark);
+  px(x+17,gy-12,4,4,seed>0.6?PAL.winLit:PAL.winDark);
+  ctx.fillStyle='#922b21'; ctx.beginPath();
+  ctx.moveTo(x-2,gy-16); ctx.lineTo(x+13,gy-26); ctx.lineTo(x+28,gy-16); ctx.closePath(); ctx.fill();
+}
+
+function drawMFH(x,gy,seed){
+  px(x,gy-50,28,50,'#7f8fa6');
+  px(x+1,gy-49,26,48,'#6a7a8f');
+  for(let row=0;row<4;row++) for(let col=0;col<2;col++)
+    px(x+3+col*12,gy-47+row*11,8,7,(seed+row*0.1+col*0.2)%1>0.3?PAL.winLit:PAL.winDark);
+  px(x+8,gy-10,12,10,'#5a4a3a');
+  px(x,gy-1,28,2,'#555');
+}
+
+function drawWohnblock(x,gy,seed){
+  px(x,gy-80,44,80,'#6b7a8d');
+  px(x+1,gy-79,42,78,'#5a6a7d');
+  for(let row=0;row<7;row++) for(let col=0;col<3;col++)
+    px(x+3+col*13,gy-77+row*10,9,7,(seed+row*0.07+col*0.15)%1>0.28?PAL.winLit:PAL.winDark);
+  px(x+14,gy-16,16,16,'#4a3a2a');
+  px(x,gy-1,44,2,'#444');
+}
+
+function drawOffice(x,gy,seed){
+  px(x,gy-90,36,90,'#2c3e50');
+  px(x+1,gy-89,34,88,'#34495e');
+  for(let row=0;row<9;row++) for(let col=0;col<3;col++)
+    px(x+3+col*11,gy-87+row*9,8,6,(seed+row*0.05+col*0.12)%1>0.22?PAL.winBlue:PAL.winDark);
+  px(x+15,gy-92,6,6,'#e74c3c');
+  px(x,gy-1,36,2,'#222');
+}
+
+function drawShop(x,gy){
+  px(x,gy-28,32,28,'#d35400');
+  px(x+3,gy-22,10,10,'#f39c12');
+  px(x+18,gy-22,10,10,'#f39c12');
+  px(x+3,gy-30,26,4,'#c0392b');
+  px(x+10,gy-12,10,12,'#7f5a3a');
+}
+
+function drawFactory(x,gy){
+  px(x,gy-36,40,36,'#7f8c8d');
+  px(x+5,gy-36,10,38,'#95a5a6');
+  px(x+25,gy-30,10,32,'#95a5a6');
+  px(x+6,gy-42,8,8,'#e74c3c');
+  px(x+26,gy-36,8,6,'#e74c3c');
+  for(let i=0;i<3;i++) px(x+4+i*12,gy-24,8,24,'#666');
+  px(x,gy-1,40,2,'#555');
+}
+
+function drawBuilding(b,gy){
+  const {type,x,seed}=b;
+  if(type==='h1') drawSmallHouse(x,gy,seed);
+  else if(type==='h2') drawMFH(x,gy,seed);
+  else if(type==='h3') drawWohnblock(x,gy,seed);
+  else if(type==='b1'||type==='b2'||type==='b3') drawFactory(x,gy);
+  else if(type==='i1'){ px(x,gy-6,30,6,'#555'); px(x+5,gy-4,4,2,'#cccc00'); px(x+15,gy-4,4,2,'#cccc00'); }
+  else if(type==='i2') drawShop(x,gy);
+  else if(type==='i3') drawOffice(x,gy,seed);
+}
+
+function drawHUD(){
+  pxRect(0,0,W,CITY_TOP,PAL.hudBg,PAL.hudBorder);
+  pxText('MONOTOWN',8,14,PAL.hudVal,12);
+  pxText(`JAHR ${state.year}`,8,28,'#4488cc',8);
+  pxText(`WOCHE ${state.week}`,8,38,'#4488cc',8);
+  const cards=[
+    {label:'BEVÖLKERUNG',val:Math.round(state.pop).toLocaleString('de-DE'),sub:`+${getPassivePop().toFixed(1)}/Wo`,x:110},
+    {label:'KASSE',val:fmtFull(state.money),sub:`+${fmtShort(Math.round(state.pop*getPerPerson()))}€/Wo`,x:270},
+    {label:'PRO KOPF',val:getPerPerson()+'€',sub:'Steuereinnahmen',x:430},
+    {label:'GEBÄUDE',val:totalBuildings(),sub:'in der Stadt',x:560},
+  ];
+  cards.forEach(card=>{
+    pxRect(card.x,4,130,52,PAL.shopCard,PAL.shopBorder);
+    pxText(card.label,card.x+6,15,PAL.shopTitle,7);
+    pxText(card.val,card.x+6,31,PAL.hudVal,11);
+    pxText(card.sub,card.x+6,45,PAL.hudText,7);
+  });
+  const bw=W-8,bx=4,by=CITY_TOP-10;
+  pxRect(bx,by,bw,8,PAL.hudBg,PAL.hudBorder);
+  const fill=Math.round((state.weekProgress/WEEK_MS)*(bw-2));
+  px(bx+1,by+1,fill,6,PAL.accent);
+}
+
+function drawShopPanel(){
+  const panelY=SHOP_TOP, panelH=H-SHOP_TOP;
+  pxRect(0,panelY,W,panelH,PAL.shopBg,PAL.hudBorder);
+  pxLine(0,panelY,W,panelY,PAL.hudBorder);
+  const sections=[
+    {title:'WOHNGEBÄUDE',ids:['h1','h2','h3'],x:4},
+    {title:'BAUUNTERNEHMEN',ids:['b1','b2','b3'],x:232},
+    {title:'INFRASTRUKTUR',ids:['i1','i2','i3'],x:460},
+  ];
+  state.buttons=[];
+  sections.forEach(sec=>{
+    pxText(sec.title,sec.x+4,panelY+14,PAL.shopTitle,7);
+    pxLine(sec.x,panelY+17,sec.x+220,panelY+17,PAL.shopBorder);
+    sec.ids.forEach((id,i)=>{
+      const b=state.buildings[id];
+      const cost=getCost(id);
+      const can=state.money>=cost;
+      const by2=panelY+22+i*54;
+      const bx2=sec.x+2,bw2=220,bh=50;
+      const border=can?PAL.btnCanBorder:PAL.shopBorder;
+      const bg=can?PAL.btnCan:PAL.btnBg;
+      pxRect(bx2,by2,bw2,bh,bg,border);
+      pxText(b.name,bx2+6,by2+13,can?PAL.btnCanText:PAL.btnText,8);
+      let desc='';
+      if(b.type==='housing') desc=`+${b.popGain} Einwohner sofort`;
+      else if(b.type==='business') desc=`+${b.popPerWeek}/Woche passiv`;
+      else desc=`+${b.incomeBonus}€/Kopf`;
+      pxText(desc,bx2+6,by2+24,PAL.hudText,7);
+      pxText(`${b.count}x gebaut`,bx2+6,by2+34,PAL.shopTitle,7);
+      const costStr=fmtShort(cost)+'€';
+      pxRect(bx2+bw2-58,by2+bh-18,56,14,can?'#0a2a1a':'#0a0a1a',border);
+      pxText(costStr,bx2+bw2-30,by2+bh-8,can?'#4dffaa':PAL.btnDisText,8,'center');
+      if(can) state.buttons.push({x:bx2,y:by2,w:bw2,h:bh,id});
+    });
+  });
+  const logY=panelY+22+3*54+6;
+  pxRect(4,logY,W-8,H-logY-4,PAL.logBg,PAL.shopBorder);
+  pxText('LOG',8,logY+11,PAL.shopTitle,7);
+  state.log.slice(0,3).forEach((line,i)=>{
+    if(i===0) pxText(line,8,logY+22,PAL.logAccent,7);
+    else pxText(line,8,logY+22+i*11,PAL.logText,7);
+  });
+}
+
+function draw(){
+  ctx.clearRect(0,0,W,H);
+  drawSky();
+  const gy=drawGround();
+  [[30,gy],[150,gy],[340,gy],[530,gy],[640,gy]].forEach(([tx,ty])=>drawTree(tx,ty));
+  state.placed.forEach(b=>drawBuilding(b,gy));
+  drawHUD();
+  drawShopPanel();
+}
+
+canvas.addEventListener('click',e=>{
+  const rect=canvas.getBoundingClientRect();
+  const scaleX=W/rect.width;
+  const mx=(e.clientX-rect.left)*scaleX;
+  const my=(e.clientY-rect.top)*scaleX;
+  state.buttons.forEach(btn=>{
+    if(mx>=btn.x&&mx<=btn.x+btn.w&&my>=btn.y&&my<=btn.y+btn.h) buy(btn.id);
+  });
+});
+
+canvas.addEventListener('mousemove',e=>{
+  const rect=canvas.getBoundingClientRect();
+  const scaleX=W/rect.width;
+  const mx=(e.clientX-rect.left)*scaleX;
+  const my=(e.clientY-rect.top)*scaleX;
+  canvas.style.cursor=state.buttons.some(btn=>mx>=btn.x&&mx<=btn.x+btn.w&&my>=btn.y&&my<=btn.y+btn.h)?'pointer':'default';
+});
+
+let last=performance.now();
+function tick(now){
+  const dt=now-last; last=now;
+  state.weekProgress+=dt;
+  if(state.weekProgress>=WEEK_MS){
+    state.weekProgress=0;
+    state.pop+=getPassivePop();
+    state.money+=Math.round(state.pop*getPerPerson());
+    state.week++;
+    if(state.week>WEEKS_PER_YEAR){
+      state.week=1; state.year++;
+      addLog(`JAHR ${state.year} BEGINNT! BEV: ${Math.round(state.pop).toLocaleString('de-DE')}`);
+    }
+  }
+  draw();
+  requestAnimationFrame(tick);
+}
+
+syncPlaced();
+requestAnimationFrame(t=>{ last=t; requestAnimationFrame(tick); });
+</script>
+</body>
+</html>
